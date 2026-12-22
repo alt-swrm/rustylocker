@@ -1,0 +1,123 @@
+# RustyLocker
+
+A small self-hosted store for app sync data, in one Docker container. It replaces Nextcloud or
+Google Drive for apps built on [rustykit](https://github.com/alt-swrm/rustykit), such as
+RustyCoin and RustyBucket.
+
+- **A dumb store.** The apps encrypt everything before uploading. The server only sees file
+  names, sizes and ciphertext. Merging, keys and pairing stay in the apps.
+- **Multiuser.** An administrator creates accounts. Each user has their own file tree, with an
+  optional quota.
+- **Knows no apps.** Each app keeps its files below its own top-level folder, for example
+  `RustyBucket/`. A new app needs no change to the server: it just picks a new folder name.
+- **Tells apps about changes.** An app that is open waits on a change feed and syncs as soon as
+  another device uploads something. There are no push notifications: a closed app catches up the
+  next time it opens.
+- **Light.** Rust (axum, SQLite) with a Svelte web page built into the binary. The image is about
+  90 MB.
+
+## Install
+
+```sh
+git clone git@github.com:alt-swrm/rustylocker.git && cd rustylocker
+docker compose up -d --build
+```
+
+Open `http://<this machine>:8490` and create the administrator. Then add users under **Users**.
+
+Release builds of the apps accept only `https://`, because a phone can't trust plain HTTP. On a
+home network the simplest way to get HTTPS is the bundled Caddy with a free DuckDNS name:
+
+1. Get a name and a token at [duckdns.org](https://www.duckdns.org) and point the name at this
+   machine's LAN address (for example `192.168.1.10`).
+2. Create `.env` next to `compose.yaml`:
+   ```sh
+   COMPOSE_PROFILES=https
+   RL_DOMAIN=mylocker.duckdns.org
+   DUCKDNS_TOKEN=...
+   RL_COOKIE_SECURE=true
+   ```
+3. Run `docker compose up -d --build`. Apps then use `mylocker.duckdns.org:8443`.
+
+The certificate is issued through a DNS challenge, so nothing needs to be reachable from the
+internet.
+
+### Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RL_LISTEN` | `127.0.0.1:8490` (`0.0.0.0:8490` in Docker) | Address to listen on |
+| `RL_DATA` | `data` (`/data` in Docker) | Database and files |
+| `RL_COOKIE_SECURE` | `false` | `true` when the web page is opened through `https://` |
+| `RL_MAX_FILE_MB` | `1024` | Largest single file |
+| `RUST_LOG` | `info,sqlx=warn` | Log filter |
+
+### Backups
+
+Everything lives in the `data` volume: `rustylocker.db` (accounts and devices) and `blobs/` (the
+files, one folder per user id). Stop the container, or at least make sure no app is syncing,
+then copy the volume:
+
+```sh
+docker compose stop app
+docker run --rm -v rustylocker_data:/data -v "$PWD":/backup debian:trixie-slim \
+  tar czf /backup/rustylocker-$(date +%F).tar.gz -C /data .
+docker compose start app
+```
+
+Losing the server loses no data: every device keeps a full copy. Start a new sync group from any
+device and the others join it again.
+
+## Connecting an app
+
+In the app's sync settings choose **RustyLocker** and enter the server address, your username and
+your password. The app trades the password for a device token once and keeps only the token. Each
+signed-in app shows up under **Devices**, where you can revoke it.
+
+## API
+
+Apps use `/api/v1` with `Authorization: Bearer <token>`. The web page uses `/api` with a cookie.
+
+| Request | What it does |
+|---|---|
+| `POST /api/v1/sign-in` `{username, password, device_name}` | `201 {token, device_id}`; `403` for wrong credentials |
+| `POST /api/v1/sign-out` | Revokes this token |
+| `GET /api/v1/account` | `{username, device_id, used_bytes, quota_bytes}` |
+| `GET /api/v1/list/<dir>` | `[{name, size, is_dir}]`; `404` if missing. `GET /api/v1/list` lists the root |
+| `GET /api/v1/files/<path>` | The file |
+| `PUT /api/v1/files/<path>` | Creates or atomically replaces it; the parent must exist (`409`) |
+| `PUT /api/v1/files/<path>` with `If-None-Match: *` | Creates it only if missing: `201`, or `412` if it exists |
+| `DELETE /api/v1/files/<path>` | Deletes a file or a whole directory; missing is fine |
+| `PUT /api/v1/dirs/<dir>` | Creates a directory and its parents |
+| `GET /api/v1/changes` | `{cursor, folders: []}` at once |
+| `GET /api/v1/changes?since=N&wait=50` | Waits up to `wait` seconds (max 120) until another device changes something; `folders` names the top-level folders it changed |
+
+Path segments are percent-encoded; `.`, `..`, backslashes and control characters are refused.
+Errors come as `{"code": "..."}`; `507` means the quota is used up and `413` that the file is
+too large.
+
+The change feed numbers every change. A device never hears about its own writes. If `since` is
+ahead of the server (a restored backup), it reports every folder, so the apps sync once.
+
+## Development
+
+```sh
+cd frontend && npm ci && npm run build      # the backend embeds frontend/dist
+cd ../backend && cargo test && cargo run    # http://127.0.0.1:8490
+cd ../frontend && npm run dev               # Vite with /api proxied to the backend
+npm run check && npx playwright test        # needs `cargo build` in backend first
+```
+
+`tool/test_server.sh start` runs a throwaway server in Docker on `127.0.0.1:8491`, with the
+account `tester` / `tester-password`, for the live tests of rustykit and the apps:
+
+```sh
+eval "$(tool/test_server.sh start)"
+(cd ../rustykit && cargo test locker)
+(cd ../rustybucket && tool/test_all.sh)
+tool/test_server.sh stop
+```
+
+## License
+
+Apache License 2.0, see [LICENSE](LICENSE).

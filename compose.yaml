@@ -1,0 +1,61 @@
+# docker compose up -d --build, then open http://<this machine>:8490 and create the administrator.
+# Apps refuse plain http:// in release builds: for phones, turn on the https service below.
+services:
+  app:
+    build: .
+    image: rustylocker
+    restart: unless-stopped
+    ports:
+      - "${RL_PORT:-8490}:8490"
+    environment:
+      # Set to true only when the web UI is opened through https://, otherwise sign-in will not work.
+      RL_COOKIE_SECURE: "${RL_COOKIE_SECURE:-false}"
+      # Largest single file in MB (sync snapshots are the big ones).
+      RL_MAX_FILE_MB: "${RL_MAX_FILE_MB:-1024}"
+    volumes:
+      - data:/data
+
+  # Optional: HTTPS with a free name from DuckDNS. Started when .env has COMPOSE_PROFILES=https,
+  # RL_DOMAIN (for example mylocker.duckdns.org) and DUCKDNS_TOKEN.
+  https:
+    profiles: [https]
+    image: rustylocker-https
+    build:
+      # $$ is how a compose file writes $.
+      dockerfile_inline: |
+        FROM caddy:2.11.9-builder AS build
+        RUN xcaddy build v2.11.9 --with github.com/caddy-dns/duckdns@v0.5.0
+        FROM caddy:2.11.9
+        # Copied as a plain file: the original may use ports below 1024, which is not allowed here.
+        RUN rm /usr/bin/caddy
+        COPY --from=build /usr/bin/caddy /usr/bin/caddy
+        COPY <<"EOF" /etc/caddy/Caddyfile
+        {
+        	admin off
+        	persist_config off
+        	auto_https disable_redirects
+        }
+        https://{$$RL_DOMAIN}:8443 {
+        	tls {
+        		# Proves control of the name through DuckDNS, so nothing has to connect from outside.
+        		dns duckdns {env.DUCKDNS_TOKEN}
+        		resolvers 1.1.1.1 8.8.8.8
+        	}
+        	request_body {
+        		max_size 1GB
+        	}
+        	reverse_proxy app:8490
+        }
+        EOF
+    restart: unless-stopped
+    ports:
+      - "${RL_HTTPS_PORT:-8443}:8443"
+    environment:
+      RL_DOMAIN: "${RL_DOMAIN:-}"
+      DUCKDNS_TOKEN: "${DUCKDNS_TOKEN:-}"
+    volumes:
+      - https:/data # the certificate and its key
+
+volumes:
+  data:
+  https:
