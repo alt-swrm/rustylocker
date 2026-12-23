@@ -41,6 +41,15 @@ async fn main() -> Result<(), Error> {
         }
     });
 
+    let reporting = state.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            reporting.report_failures();
+        }
+    });
+
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on http://{listen}, data in {}", data.display());
     let stopping = state.clone();
@@ -51,6 +60,7 @@ async fn main() -> Result<(), Error> {
             stopping.stop();
         })
         .await?;
+    state.report_all_failures();
     state.db().close().await;
     Ok(())
 }

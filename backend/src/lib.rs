@@ -6,6 +6,7 @@ mod changes;
 mod client;
 mod devices;
 mod error;
+mod failures;
 mod files;
 mod limiter;
 mod store;
@@ -29,6 +30,7 @@ use tower_http::{set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
 use changes::Changes;
 use error::ApiError;
+use failures::Failures;
 use limiter::Limiter;
 use store::Store;
 
@@ -42,6 +44,7 @@ pub struct AppState {
     store: Arc<Store>,
     changes: Arc<Changes>,
     limiter: Arc<Limiter>,
+    failures: Arc<Failures>,
     /// Argon2 is deliberately expensive; bound how many hashes run at once.
     hashing: Arc<Semaphore>,
 }
@@ -79,12 +82,23 @@ impl AppState {
             cookie_secure: config.cookie_secure,
             trust_proxy: config.trust_proxy,
             limiter: Arc::new(Limiter::default()),
+            failures: Arc::default(),
             hashing: Arc::new(Semaphore::new(2)),
         })
     }
 
     pub fn db(&self) -> &SqlitePool {
         &self.db
+    }
+
+    /// Logs the repeated failed sign-ins whose collecting time is over. Call it regularly.
+    pub fn report_failures(&self) {
+        self.failures.report(failures::WINDOW);
+    }
+
+    /// Logs all that are still being collected, before the process ends.
+    pub fn report_all_failures(&self) {
+        self.failures.report(Duration::ZERO);
     }
 
     /// Ends waiting requests, so that a graceful shutdown does not wait for them.

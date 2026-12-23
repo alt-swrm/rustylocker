@@ -55,6 +55,14 @@ internet.
 | `RL_MAX_FILE_MB` | `1024` | Largest single file |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 
+### Failed sign-ins
+
+Failed sign-ins are in the log (`docker compose logs app`) with the username and the client's
+address; IPv6 addresses are grouped by /64 network. The first failure of a user from an address is
+logged at once. Repeats within about five minutes become one more line with their number (`more`),
+so guessing cannot flood the log. After 30 failures in five minutes an address is blocked for the
+rest of that time, which is logged once, without usernames.
+
 ### Backups
 
 Everything lives in the `data` volume: `rustylocker.db` (accounts and devices) and `blobs/` (the

@@ -1,6 +1,9 @@
-//! Which address a request came from, for rate limiting.
+//! Which address a request came from, for rate limiting and the log.
 
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::{
+    fmt,
+    net::{IpAddr, Ipv6Addr, SocketAddr},
+};
 
 use axum::{
     extract::{ConnectInfo, FromRequestParts},
@@ -10,7 +13,26 @@ use axum::{
 use crate::{AppState, error::ApiError};
 
 /// The client's address. IPv6 is cut to its /64, the least that one customer usually gets.
-pub struct ClientIp(pub IpAddr);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ClientIp(IpAddr);
+
+impl ClientIp {
+    pub fn new(ip: IpAddr) -> Self {
+        Self(match ip.to_canonical() {
+            IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & (!0 << 64))),
+            v4 => v4,
+        })
+    }
+}
+
+impl fmt::Display for ClientIp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            IpAddr::V4(v4) => write!(f, "{v4}"),
+            IpAddr::V6(v6) => write!(f, "{v6}/64"),
+        }
+    }
+}
 
 impl FromRequestParts<AppState> for ClientIp {
     type Rejection = ApiError;
@@ -21,7 +43,7 @@ impl FromRequestParts<AppState> for ClientIp {
             .get::<ConnectInfo<SocketAddr>>()
             .ok_or_else(|| ApiError::internal("no client address"))?;
         let forwarded = state.trust_proxy.then(|| forwarded_for(&parts.headers)).flatten();
-        Ok(Self(network(forwarded.unwrap_or(peer.ip()))))
+        Ok(Self::new(forwarded.unwrap_or(peer.ip())))
     }
 }
 
@@ -29,13 +51,6 @@ impl FromRequestParts<AppState> for ClientIp {
 fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
     let last = headers.get_all("x-forwarded-for").iter().next_back()?;
     last.to_str().ok()?.rsplit(',').next()?.trim().parse().ok()
-}
-
-fn network(ip: IpAddr) -> IpAddr {
-    match ip.to_canonical() {
-        IpAddr::V6(v6) => IpAddr::V6(Ipv6Addr::from_bits(v6.to_bits() & (!0 << 64))),
-        v4 => v4,
-    }
 }
 
 #[cfg(test)]
@@ -53,8 +68,8 @@ mod tests {
 
     #[test]
     fn ipv6_is_grouped_by_network() {
-        let net = |ip: &str| network(ip.parse().unwrap()).to_string();
-        assert_eq!(net("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::");
+        let net = |ip: &str| ClientIp::new(ip.parse().unwrap()).to_string();
+        assert_eq!(net("2001:db8:1:2:3:4:5:6"), "2001:db8:1:2::/64");
         assert_eq!(net("::ffff:192.0.2.1"), "192.0.2.1");
         assert_eq!(net("192.0.2.1"), "192.0.2.1");
     }

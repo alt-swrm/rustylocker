@@ -216,18 +216,29 @@ pub async fn verify_password(
 /// Checks a username and password, rate-limited per client address and per account. Returns the user's id.
 pub async fn check_credentials(
     state: &AppState,
-    ClientIp(ip): ClientIp,
+    ip: ClientIp,
     username: &str,
     password: String,
 ) -> Result<i64, ApiError> {
     const REJECTED: ApiError = ApiError::Forbidden("wrong_credentials");
-    let username = crate::validate::username(username).map_err(|_| REJECTED)?;
-    crate::validate::password(&password).map_err(|_| REJECTED)?;
-    let key = format!("login:{username}");
     let address = format!("address:{ip}");
-    // The address first: once it is blocked, it can no longer use up an account's attempts.
-    state.limiter.attempt(&address, PER_ADDRESS)?;
-    state.limiter.attempt(&key, PER_ACCOUNT)?;
+    // The address first: once it is blocked, it can no longer use up an account's attempts or
+    // add usernames to the log.
+    state
+        .limiter
+        .attempt(&address, PER_ADDRESS)
+        .inspect_err(|_| state.failures.blocked(ip))?;
+    let Ok(username) = crate::validate::username(username) else {
+        state.failures.failed("(invalid)", ip);
+        return Err(REJECTED);
+    };
+    let failed = || state.failures.failed(&username, ip);
+    if crate::validate::password(&password).is_err() {
+        failed();
+        return Err(REJECTED);
+    }
+    let key = format!("login:{username}");
+    state.limiter.attempt(&key, PER_ACCOUNT).inspect_err(|_| failed())?;
     let account: Option<(i64, String)> =
         sqlx::query_as("SELECT id, password_hash FROM users WHERE username = ? AND disabled = 0")
             .bind(&username)
@@ -235,6 +246,7 @@ pub async fn check_credentials(
             .await?;
     let (id, hash) = account.unzip();
     if !verify_password(state, password, hash).await? {
+        failed();
         return Err(REJECTED);
     }
     state.limiter.reset(&key);
