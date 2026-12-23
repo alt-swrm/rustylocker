@@ -3,6 +3,7 @@ mod admin;
 mod assets;
 mod auth;
 mod changes;
+mod client;
 mod devices;
 mod error;
 mod files;
@@ -37,6 +38,7 @@ type Error = Box<dyn std::error::Error + Send + Sync>;
 pub struct AppState {
     db: SqlitePool,
     cookie_secure: bool,
+    trust_proxy: bool,
     store: Arc<Store>,
     changes: Arc<Changes>,
     limiter: Arc<Limiter>,
@@ -48,6 +50,9 @@ pub struct Config<'a> {
     /// Holds `rustylocker.db`, `blobs/` and `tmp/`.
     pub data: &'a Path,
     pub cookie_secure: bool,
+    /// Take client addresses from `X-Forwarded-For`. Only for a server that clients cannot
+    /// reach except through a proxy, because otherwise they can make the address up.
+    pub trust_proxy: bool,
     /// Largest single file, in bytes.
     pub max_file: u64,
 }
@@ -72,6 +77,7 @@ impl AppState {
             changes: Arc::new(Changes::load(&db).await?),
             db,
             cookie_secure: config.cookie_secure,
+            trust_proxy: config.trust_proxy,
             limiter: Arc::new(Limiter::default()),
             hashing: Arc::new(Semaphore::new(2)),
         })

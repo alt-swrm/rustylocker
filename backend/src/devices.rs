@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     AppState,
     auth::{self, Device, Session},
+    client::ClientIp,
     error::{ApiError, Body},
     validate,
 };
@@ -30,10 +31,11 @@ pub struct Token {
 
 pub async fn sign_in(
     State(state): State<AppState>,
+    ip: ClientIp,
     Body(input): Body<SignIn>,
 ) -> Result<(StatusCode, Json<Token>), ApiError> {
     let name = validate::device_name(&input.device_name)?;
-    let user = auth::check_credentials(&state, &input.username, input.password).await?;
+    let user = auth::check_credentials(&state, ip, &input.username, input.password).await?;
     let token = auth::new_token()?;
     let device_id: i64 = sqlx::query_scalar(
         "INSERT INTO devices (user_id, name, token_hash) VALUES (?, ?, ?) RETURNING id",

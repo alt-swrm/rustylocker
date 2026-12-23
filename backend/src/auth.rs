@@ -13,7 +13,12 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
-use crate::{AppState, error::ApiError};
+use crate::{
+    AppState,
+    client::ClientIp,
+    error::ApiError,
+    limiter::{PER_ACCOUNT, PER_ADDRESS},
+};
 
 const COOKIE: &str = "rl_session";
 pub const SESSION_SECONDS: i64 = 30 * 24 * 3600;
@@ -208,9 +213,10 @@ pub async fn verify_password(
     .map_err(ApiError::internal)?
 }
 
-/// Checks a username and password, rate-limited per account. Returns the user's id.
+/// Checks a username and password, rate-limited per client address and per account. Returns the user's id.
 pub async fn check_credentials(
     state: &AppState,
+    ClientIp(ip): ClientIp,
     username: &str,
     password: String,
 ) -> Result<i64, ApiError> {
@@ -218,7 +224,10 @@ pub async fn check_credentials(
     let username = crate::validate::username(username).map_err(|_| REJECTED)?;
     crate::validate::password(&password).map_err(|_| REJECTED)?;
     let key = format!("login:{username}");
-    state.limiter.attempt(&key)?;
+    let address = format!("address:{ip}");
+    // The address first: once it is blocked, it can no longer use up an account's attempts.
+    state.limiter.attempt(&address, PER_ADDRESS)?;
+    state.limiter.attempt(&key, PER_ACCOUNT)?;
     let account: Option<(i64, String)> =
         sqlx::query_as("SELECT id, password_hash FROM users WHERE username = ? AND disabled = 0")
             .bind(&username)
@@ -229,6 +238,8 @@ pub async fn check_credentials(
         return Err(REJECTED);
     }
     state.limiter.reset(&key);
+    // Not a reset, or signing in to one account would allow endless guesses at others.
+    state.limiter.forgive(&address);
     id.ok_or(REJECTED)
 }
 

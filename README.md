@@ -23,7 +23,9 @@ git clone git@github.com:alt-swrm/rustylocker.git && cd rustylocker
 docker compose up -d --build
 ```
 
-Open `http://<this machine>:8490` and create the administrator. Then add users under **Users**.
+Open `http://localhost:8490` on the same machine and create the administrator. Then add users under
+**Users**. Port 8490 is plain HTTP, so it is reachable only from the machine itself; from another
+computer, use HTTPS (below) or an SSH tunnel: `ssh -L 8490:localhost:8490 <this machine>`.
 
 Release builds of the apps accept only `https://`, because a phone can't trust plain HTTP. On a
 home network the simplest way to get HTTPS is the bundled Caddy with a free DuckDNS name:
@@ -49,6 +51,7 @@ internet.
 | `RL_LISTEN` | `127.0.0.1:8490` (`0.0.0.0:8490` in Docker) | Address to listen on |
 | `RL_DATA` | `data` (`/data` in Docker) | Database and files |
 | `RL_COOKIE_SECURE` | `false` | `true` when the web page is opened through `https://` |
+| `RL_TRUST_PROXY` | `false` (`true` in `compose.yaml`) | Take client addresses, for the sign-in limits, from the `X-Forwarded-For` header. Only when clients can reach the server through a proxy alone |
 | `RL_MAX_FILE_MB` | `1024` | Largest single file |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 

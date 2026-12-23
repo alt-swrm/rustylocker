@@ -13,6 +13,7 @@ use crate::{
     AppState,
     auth::{self, Session, User},
     changes::WEB,
+    client::ClientIp,
     error::{ApiError, Body},
     store::{FolderUsage, RelPath},
     validate,
@@ -62,9 +63,10 @@ pub async fn setup(
 
 pub async fn login(
     State(state): State<AppState>,
+    ip: ClientIp,
     Body(input): Body<Credentials>,
 ) -> Result<Response, ApiError> {
-    let id = auth::check_credentials(&state, &input.username, input.password).await?;
+    let id = auth::check_credentials(&state, ip, &input.username, input.password).await?;
     signed_in(&state, id, StatusCode::OK).await
 }
 
@@ -108,10 +110,11 @@ pub struct PasswordChange {
 pub async fn change_password(
     State(state): State<AppState>,
     session: Session,
+    ip: ClientIp,
     Body(input): Body<PasswordChange>,
 ) -> Result<StatusCode, ApiError> {
     validate::password(&input.new)?;
-    auth::check_credentials(&state, &session.user.username, input.current).await?;
+    auth::check_credentials(&state, ip, &session.user.username, input.current).await?;
     let hash = auth::hash_password(&state, input.new).await?;
     let mut tx = state.db.begin().await?;
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")

@@ -1,4 +1,5 @@
-# docker compose up -d --build, then open http://<this machine>:8490 and create the administrator.
+# docker compose up -d --build, then open http://localhost:8490 on this machine and create
+# the administrator.
 # Apps refuse plain http:// in release builds: for phones, turn on the https service below.
 services:
   app:
@@ -6,10 +7,14 @@ services:
     image: rustylocker
     restart: unless-stopped
     ports:
-      - "${RL_PORT:-8490}:8490"
+      # Plain HTTP, so only for this machine; other devices connect through https below.
+      - "127.0.0.1:${RL_PORT:-8490}:8490"
     environment:
       # Set to true only when the web UI is opened through https://, otherwise sign-in will not work.
       RL_COOKIE_SECURE: "${RL_COOKIE_SECURE:-false}"
+      # Sign-ins are limited per client address, which the https service passes on. Set to false if
+      # you publish port 8490 beyond this machine, or clients could make their address up.
+      RL_TRUST_PROXY: "${RL_TRUST_PROXY:-true}"
       # Largest single file in MB (sync snapshots are the big ones).
       RL_MAX_FILE_MB: "${RL_MAX_FILE_MB:-1024}"
     volumes:

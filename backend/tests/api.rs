@@ -1,8 +1,9 @@
-use std::time::Duration;
+use std::{net::SocketAddr, time::Duration};
 
 use axum::{
     Router,
     body::Body,
+    extract::ConnectInfo,
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
@@ -59,10 +60,19 @@ impl Server {
     }
 
     async fn with_limit(max_file: u64) -> Self {
+        Self::with(max_file, false).await
+    }
+
+    async fn behind_proxy() -> Self {
+        Self::with(64 << 20, true).await
+    }
+
+    async fn with(max_file: u64, trust_proxy: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::open(Config {
             data: dir.path(),
             cookie_secure: false,
+            trust_proxy,
             max_file,
         })
         .await
@@ -77,6 +87,7 @@ impl Server {
             Auth::Cookie(c) => request.header(header::COOKIE, c),
             Auth::Token(t) => request.header(header::AUTHORIZATION, format!("Bearer {t}")),
         };
+        request = request.extension(ConnectInfo(SocketAddr::from(([192, 0, 2, 1], 5000))));
         for (k, v) in extra {
             request = request.header(*k, *v);
         }
@@ -496,4 +507,47 @@ async fn a_new_device_hears_about_a_signed_out_ones_changes() {
     // Without fresh ids the new device would take over the old one's and be its author.
     let new = s.device("admin", "admin-password").await;
     assert_eq!(s.changes(&new, &format!("since={cursor}")).await["folders"], json!(["App"]));
+}
+
+/// Tries to sign in, with the given `X-Forwarded-For`.
+async fn sign_in_from(s: &Server, path: &str, forwarded: &str, username: &str, password: &str) -> Reply {
+    let body = json!({ "username": username, "password": password, "device_name": "Test" });
+    let extra = [("content-type", "application/json"), ("x-forwarded-for", forwarded)];
+    s.raw(Auth::None, "POST", path, body.to_string().into_bytes(), &extra).await
+}
+
+#[tokio::test]
+async fn sign_ins_are_limited_per_address() {
+    let s = Server::behind_proxy().await;
+    s.set_up().await;
+    // Successful sign-ins do not use up the limit, and do not clear earlier failures.
+    sign_in_from(&s, "/login", "198.51.100.1", "admin", "admin-password").await.expect(200);
+    for i in 0..30 {
+        let path = if i % 2 == 0 { "/login" } else { "/v1/sign-in" };
+        // The first entry is made up by the client and must not matter.
+        let forwarded = format!("10.0.0.{i}, 198.51.100.1");
+        sign_in_from(&s, path, &forwarded, &format!("nobody{i}"), "wrong-password").await.code(403, "wrong_credentials");
+        if i == 20 {
+            sign_in_from(&s, "/login", "198.51.100.1", "admin", "admin-password").await.expect(200);
+        }
+    }
+    for path in ["/login", "/v1/sign-in"] {
+        sign_in_from(&s, path, "198.51.100.1", "admin", "admin-password").await.code(429, "rate_limited");
+    }
+    // A blocked address cannot lock the account for everyone else.
+    for _ in 0..15 {
+        sign_in_from(&s, "/login", "198.51.100.1", "admin", "wrong-password").await.code(429, "rate_limited");
+    }
+    sign_in_from(&s, "/login", "198.51.100.2", "admin", "admin-password").await.expect(200);
+}
+
+#[tokio::test]
+async fn forwarded_addresses_are_ignored_without_a_proxy() {
+    let s = Server::new().await;
+    s.set_up().await;
+    for i in 0..30 {
+        let forwarded = format!("198.51.100.{i}");
+        sign_in_from(&s, "/login", &forwarded, &format!("nobody{i}"), "wrong-password").await.expect(403);
+    }
+    sign_in_from(&s, "/login", "203.0.113.9", "admin", "admin-password").await.code(429, "rate_limited");
 }

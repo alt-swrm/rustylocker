@@ -16,11 +16,13 @@ async fn main() -> Result<(), Error> {
     let listen: SocketAddr = env_or("RL_LISTEN", "127.0.0.1:8490").parse()?;
     let data = PathBuf::from(env_or("RL_DATA", "data"));
     let cookie_secure: bool = env_or("RL_COOKIE_SECURE", "false").parse()?;
+    let trust_proxy: bool = env_or("RL_TRUST_PROXY", "false").parse()?;
     let max_file_mb: u64 = env_or("RL_MAX_FILE_MB", "1024").parse()?;
 
     let state = AppState::open(Config {
         data: &data,
         cookie_secure,
+        trust_proxy,
         max_file: max_file_mb << 20,
     })
     .await?;
@@ -42,7 +44,8 @@ async fn main() -> Result<(), Error> {
     let listener = tokio::net::TcpListener::bind(listen).await?;
     tracing::info!("listening on http://{listen}, data in {}", data.display());
     let stopping = state.clone();
-    axum::serve(listener, app(state.clone()))
+    let service = app(state.clone()).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, service)
         .with_graceful_shutdown(async move {
             shutdown().await;
             stopping.stop();
