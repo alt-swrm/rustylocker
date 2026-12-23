@@ -44,6 +44,58 @@ home network the simplest way to get HTTPS is the bundled Caddy with a free Duck
 The certificate is issued through a DNS challenge, so nothing needs to be reachable from the
 internet.
 
+### Install on a NAS
+
+For a NAS that should not build anything itself, with the data in an ordinary folder. Any x86-64 NAS
+with Docker and SSH will do; `user@nas` and `/volume1/docker/rustylocker` stand for yours.
+
+1. At [duckdns.org](https://www.duckdns.org), point a name at the address where **the phones** reach
+   the NAS. A NAS with two network ports may have another one for the computer next to it.
+2. On the computer with the source code, build the images and copy them over:
+   ```sh
+   ./deploy-nas.sh --pack
+   ssh user@nas 'mkdir -p /volume1/docker/rustylocker'
+   ssh user@nas 'cat > /volume1/docker/rustylocker/rustylocker.tar.gz' < rustylocker.tar.gz
+   ```
+3. On the NAS, over SSH:
+   ```sh
+   cd /volume1/docker/rustylocker
+   mkdir data https                                 # before the first start, or root will own them
+   echo "RL_USER=$(id -u):$(id -g)" > .env          # without sudo: the app runs as your account
+   chmod 600 .env
+   nano .env                                        # add the lines below
+   sudo docker load -i rustylocker.tar.gz && rm rustylocker.tar.gz
+   ```
+   ```sh
+   RL_DOMAIN=mylocker.duckdns.org
+   DUCKDNS_TOKEN=...
+   RL_HTTPS_PORT=8443                               # another one if it is taken
+   ```
+4. In the NAS's Docker app, create a project in that folder with the contents of
+   `compose.nas.yaml`, and start it. Or copy the file there as `compose.yaml` and run
+   `sudo docker compose up -d`.
+5. Open `https://mylocker.duckdns.org:8443` right away: the first visitor creates the administrator.
+
+If it does not open, look at `sudo docker compose logs`. A permission error means that `data` or
+`https` does not belong to the account in `.env`. If the name leads nowhere at home, the router
+blocks public names with local addresses ("DNS rebinding protection"): allow this name there.
+
+**Update the NAS.** Write down once where it is, in `.deploy.env` next to the script:
+
+```sh
+NAS_HOST=user@nas
+NAS_DIR=/volume1/docker/rustylocker
+```
+
+From then on, `./deploy-nas.sh` builds the current source, copies it over and restarts the app. The
+data stays. A changed `compose.nas.yaml` is not copied. To go back to the version before, on the NAS:
+
+```sh
+sudo docker tag rustylocker:previous rustylocker && sudo docker compose up -d
+```
+
+For backups, stop the app and copy the folder `data`.
+
 ### Settings
 
 | Variable | Default | Meaning |

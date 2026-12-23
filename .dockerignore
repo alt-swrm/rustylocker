@@ -6,3 +6,5 @@ frontend/playwright-report
 data
 .git
 .env
+rustylocker.tar.gz
+.deploy.env

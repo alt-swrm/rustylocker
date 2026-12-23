@@ -1,0 +1,37 @@
+# For a NAS that gets finished images instead of the source code, and keeps the data in a folder
+# beside this file. See "Install on a NAS" in README.md. Settings come from .env in that folder:
+#
+#   RL_USER=1000:10                       # owner of the folders data and https, as uid:gid
+#   RL_DOMAIN=mylocker.duckdns.org
+#   DUCKDNS_TOKEN=...
+services:
+  app:
+    image: rustylocker
+    pull_policy: never
+    restart: unless-stopped
+    user: "${RL_USER:?set it in .env to the uid:gid that the command id shows}"
+    ports:
+      # Plain HTTP, so only for the NAS itself; everything else connects through https below.
+      - "127.0.0.1:${RL_PORT:-8490}:8490"
+    environment:
+      RL_COOKIE_SECURE: "true"
+      # Client addresses come from the https service. Set to false if you publish port 8490 beyond
+      # the NAS, or clients could make their address up.
+      RL_TRUST_PROXY: "true"
+      # Largest single file in MB (sync snapshots are the big ones).
+      RL_MAX_FILE_MB: "${RL_MAX_FILE_MB:-1024}"
+    volumes:
+      - ./data:/data
+
+  https:
+    image: rustylocker-https
+    pull_policy: never
+    restart: unless-stopped
+    user: "${RL_USER:?set it in .env to the uid:gid that the command id shows}"
+    ports:
+      - "${RL_HTTPS_PORT:-8443}:8443"
+    environment:
+      RL_DOMAIN: "${RL_DOMAIN:?set it in .env}"
+      DUCKDNS_TOKEN: "${DUCKDNS_TOKEN:?set it in .env}"
+    volumes:
+      - ./https:/data # the certificate and its key
