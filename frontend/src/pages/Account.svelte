@@ -30,6 +30,7 @@
     <Field label={t('current_password')} type="password" bind:value={current} autocomplete="current-password" required />
     <Field label={t('new_password')} type="password" bind:value={next} autocomplete="new-password" required />
   </Form>
+  <p class="text-sm text-muted">{t('password_apps_hint')}</p>
 </section>
 
 <section class="card grid gap-3">
