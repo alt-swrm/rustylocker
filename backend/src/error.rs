@@ -27,6 +27,9 @@ pub enum ApiError {
     Exists,
     #[error("quota exceeded")]
     QuotaExceeded,
+    /// Pictures waiting to be read.
+    #[error("too many jobs")]
+    TooManyJobs,
     #[error("file too large")]
     TooLarge,
     #[error("database: {0}")]
@@ -62,6 +65,7 @@ impl IntoResponse for ApiError {
             Self::Conflict(code) => (StatusCode::CONFLICT, *code),
             Self::Exists => (StatusCode::PRECONDITION_FAILED, "exists"),
             Self::QuotaExceeded => (StatusCode::INSUFFICIENT_STORAGE, "quota_exceeded"),
+            Self::TooManyJobs => (StatusCode::TOO_MANY_REQUESTS, "too_many_jobs"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             Self::Database(_) | Self::Internal(_) => {
                 tracing::error!(error = %self, "request failed");

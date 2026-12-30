@@ -1,6 +1,6 @@
 use std::{env, net::SocketAddr, path::PathBuf, time::Duration};
 
-use rustylocker::{AppState, Config, app};
+use rustylocker::{AppState, Config, ReaderConfig, app};
 use tracing_subscriber::EnvFilter;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -19,11 +19,25 @@ async fn main() -> Result<(), Error> {
     let trust_proxy: bool = env_or("RL_TRUST_PROXY", "false").parse()?;
     let max_file_mb: u64 = env_or("RL_MAX_FILE_MB", "1024").parse()?;
 
+    let reader = match env_or("RL_READER_URL", "") {
+        url if url.is_empty() => None,
+        url if url.starts_with("http://") => Some(ReaderConfig {
+            url,
+            model: env_or("RL_READER_MODEL", "glm-ocr"),
+            threads: env_or("RL_READER_THREADS", "6").parse()?,
+        }),
+        _ => return Err("RL_READER_URL must start with http://".into()),
+    };
+    if let Some(reader) = &reader {
+        tracing::info!("reading pictures with {} at {}", reader.model, reader.url);
+    }
+
     let state = AppState::open(Config {
         data: &data,
         cookie_secure,
         trust_proxy,
         max_file: max_file_mb << 20,
+        reader,
     })
     .await?;
 

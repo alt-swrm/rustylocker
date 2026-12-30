@@ -7,7 +7,7 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
-use rustylocker::{AppState, Config, app};
+use rustylocker::{AppState, Config, ReaderConfig, app};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -60,20 +60,21 @@ impl Server {
     }
 
     async fn with_limit(max_file: u64) -> Self {
-        Self::with(max_file, false).await
+        Self::with(max_file, false, None).await
     }
 
     async fn behind_proxy() -> Self {
-        Self::with(64 << 20, true).await
+        Self::with(64 << 20, true, None).await
     }
 
-    async fn with(max_file: u64, trust_proxy: bool) -> Self {
+    async fn with(max_file: u64, trust_proxy: bool, reader: Option<ReaderConfig>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::open(Config {
             data: dir.path(),
             cookie_secure: false,
             trust_proxy,
             max_file,
+            reader,
         })
         .await
         .unwrap();

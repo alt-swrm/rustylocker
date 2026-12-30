@@ -9,6 +9,7 @@ mod error;
 mod failures;
 mod files;
 mod limiter;
+mod reader;
 mod store;
 mod validate;
 
@@ -32,6 +33,8 @@ use changes::Changes;
 use error::ApiError;
 use failures::Failures;
 use limiter::Limiter;
+use reader::Reader;
+pub use reader::ReaderConfig;
 use store::Store;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -45,6 +48,7 @@ pub struct AppState {
     changes: Arc<Changes>,
     limiter: Arc<Limiter>,
     failures: Arc<Failures>,
+    reader: Arc<Reader>,
     /// Argon2 is deliberately expensive; bound how many hashes run at once.
     hashing: Arc<Semaphore>,
 }
@@ -58,6 +62,8 @@ pub struct Config<'a> {
     pub trust_proxy: bool,
     /// Largest single file, in bytes.
     pub max_file: u64,
+    /// The model that reads pictures; without one, the server has no reader.
+    pub reader: Option<ReaderConfig>,
 }
 
 impl AppState {
@@ -83,6 +89,7 @@ impl AppState {
             trust_proxy: config.trust_proxy,
             limiter: Arc::new(Limiter::default()),
             failures: Arc::default(),
+            reader: Reader::start(config.reader)?,
             hashing: Arc::new(Semaphore::new(2)),
         })
     }
@@ -104,6 +111,7 @@ impl AppState {
     /// Ends waiting requests, so that a graceful shutdown does not wait for them.
     pub fn stop(&self) {
         self.changes.stop();
+        self.reader.stop();
     }
 }
 
@@ -141,6 +149,12 @@ pub fn app(state: AppState) -> Router {
             get(files::get).put(files::put).delete(files::delete),
         )
         .route("/dirs/{*path}", put(files::make_dir))
+        .route("/reader", get(reader::info))
+        .route(
+            "/reader/jobs",
+            post(reader::submit).layer(DefaultBodyLimit::max(reader::MAX_PICTURE)),
+        )
+        .route("/reader/jobs/{id}", get(reader::job).delete(reader::delete))
         .layer(DefaultBodyLimit::disable());
 
     let api = Router::new()

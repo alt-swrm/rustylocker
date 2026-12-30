@@ -2,17 +2,19 @@
 name = "rustylocker"
 version = "0.1.0"
 edition = "2024"
-description = "Self-hosted file store for app sync data: a dumb, multiuser store that only ever sees ciphertext."
+description = "Self-hosted file store for app sync data: a dumb, multiuser store of ciphertext."
 license = "Apache-2.0"
 publish = false
 
 [dependencies]
 argon2 = { version = "0.6.0", features = ["getrandom"] }
 axum = "0.8.9"
+base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
 getrandom = "0.4.4"
 hex = "0.4.3"
 mime_guess = "2.0.5"
+reqwest = { version = "0.13.6", default-features = false, features = ["json"] }
 rust-embed = "8.14.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"

@@ -165,6 +165,9 @@ pub async fn update_user(
             .await?;
     }
     tx.commit().await?;
+    if input.disabled == Some(true) {
+        state.reader.remove_user(id);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -184,6 +187,7 @@ pub async fn delete_user(
     if done.rows_affected() == 0 {
         return Err(ApiError::NotFound);
     }
+    state.reader.remove_user(id);
     state.store.remove_user(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

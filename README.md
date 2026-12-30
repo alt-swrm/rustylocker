@@ -5,7 +5,8 @@ Google Drive for apps built on [rustykit](https://github.com/alt-swrm/rustykit),
 RustyCoin and RustyBucket.
 
 - **A dumb store.** The apps encrypt everything before uploading. The server only sees file
-  names, sizes and ciphertext. Merging, keys and pairing stay in the apps.
+  names, sizes and ciphertext. Merging, keys and pairing stay in the apps. The one exception is
+  off by default: [reading pictures](#reading-pictures).
 - **Multiuser.** An administrator creates accounts. Each user has their own file tree, with an
   optional quota.
 - **Knows no apps.** Each app keeps its files below its own top-level folder, for example
@@ -96,6 +97,35 @@ sudo docker tag rustylocker:previous rustylocker && sudo docker compose up -d
 
 For backups, stop the app and copy the folder `data`.
 
+### Reading pictures
+
+Optional, and off by default. An app can hand in a photo, for example of a shop receipt, and a model
+on this machine reads its text. Nothing goes to the internet, but it needs an x86-64 processor
+of the last ten years or so, about 6 GB of free memory and 10 GB of disk, and one photo takes minutes.
+
+**The server sees these pictures and their text unencrypted**, unlike everything else it stores. They are
+only kept in memory, never on disk or in the log: a picture until it is read, its text until the app
+has fetched it, at most a day. Whoever controls the server could still look at them. Synced data stays
+encrypted as before.
+
+1. Add to `.env`; without the https service, leave out `https,`:
+   ```sh
+   COMPOSE_PROFILES=https,reader
+   RL_READER_URL=http://ollama:11434
+   ```
+   With `compose.nas.yaml`, where https always runs, it is `COMPOSE_PROFILES=reader`. Also run
+   `mkdir models` first, or root will own that folder. An installation from before this feature needs
+   the current `compose.nas.yaml` too.
+2. Start it and download the model once (about 2 GB):
+   ```sh
+   docker compose up -d
+   docker compose exec ollama ollama pull glm-ocr
+   ```
+
+One picture is read at a time; the others wait. The model leaves the memory after 5 idle minutes. Set
+`RL_READER_THREADS` to the number of processor cores: by itself, Ollama leaves out the slow cores of a
+mixed processor.
+
 ### Settings
 
 | Variable | Default | Meaning |
@@ -105,6 +135,10 @@ For backups, stop the app and copy the folder `data`.
 | `RL_COOKIE_SECURE` | `false` | `true` when the web page is opened through `https://` |
 | `RL_TRUST_PROXY` | `false` (`true` in `compose.yaml`) | Take client addresses, for the sign-in limits, from the `X-Forwarded-For` header. Only when clients can reach the server through a proxy alone |
 | `RL_MAX_FILE_MB` | `1024` | Largest single file |
+| `RL_READER_URL` | | Ollama's address, `http://` only, on the same machine or container network. Unset: no reading |
+| `RL_READER_MODEL` | `glm-ocr` | The model that reads. It must be one that only turns pictures into text |
+| `RL_READER_THREADS` | `6` | Processor threads for reading |
+| `RL_READER_MEMORY` | `6g` | Compose files only: memory limit of the `ollama` service |
 | `RUST_LOG` | `info,sqlx=warn` | Log filter |
 
 ### Failed sign-ins
@@ -154,6 +188,15 @@ Apps use `/api/v1` with `Authorization: Bearer <token>`. The web page uses `/api
 | `PUT /api/v1/dirs/<dir>` | Creates a directory and its parents |
 | `GET /api/v1/changes` | `{cursor, folders: []}` at once |
 | `GET /api/v1/changes?since=N&wait=50` | Waits up to `wait` seconds (max 120) until another device changes something; `folders` names the top-level folders it changed |
+| `GET /api/v1/reader` | `{model, ready, waiting}`; `404` when reading is off. `ready` is false while the model is missing |
+| `POST /api/v1/reader/jobs` (a JPEG or PNG) | `202 {id}`; `413` above 10 MB, `422` for anything else, `429` with 20 unfinished jobs or no memory left |
+| `GET /api/v1/reader/jobs/<id>?wait=50` | `{state, position, text, error}`; waits up to `wait` seconds (max 120) until something changes |
+| `DELETE /api/v1/reader/jobs/<id>` | Forgets the job, and stops it if it is being read; missing is fine |
+
+A job's `state` is `waiting` (with `position`, the number of jobs before it), `reading`, `done` (with
+`text`) or `failed` (with `error`: `unavailable`, `timeout` after 20 minutes, or `unreadable`). Jobs
+belong to the account. They are only in memory, so after a restart they are `404` and the app hands the
+picture in again.
 
 Path segments are percent-encoded; `.`, `..`, backslashes and control characters are refused.
 Errors come as `{"code": "..."}`; `507` means the quota is used up and `413` that the file is
