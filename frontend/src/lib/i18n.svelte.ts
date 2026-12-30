@@ -53,6 +53,14 @@ export function bytesText(bytes: number): string {
   return `${value.toLocaleString(current, { maximumFractionDigits: digits })} ${units[unit]}`
 }
 
+/** "1 min 20 s" */
+export function durationText(seconds: number): string {
+  const [h, min, s] = current === 'uk' ? ['год', 'хв', 'с'] : ['h', 'min', 's']
+  const minutes = Math.floor(seconds / 60)
+  if (minutes >= 60) return `${Math.floor(minutes / 60)} ${h} ${minutes % 60} ${min}`
+  return minutes ? `${minutes} ${min} ${seconds % 60} ${s}` : `${seconds} ${s}`
+}
+
 /** A Unix time as a date and time in the reader's zone. */
 export function timeText(unix: number): string {
   return new Date(unix * 1000).toLocaleString(current, { dateStyle: 'medium', timeStyle: 'short' })

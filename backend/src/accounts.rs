@@ -77,6 +77,7 @@ async fn signed_in(state: &AppState, id: i64, status: StatusCode) -> Result<Resp
             .bind(id)
             .fetch_one(&state.db)
             .await?;
+    let user = WebUser { user, has_reader: state.reader.is_on() };
     Ok((status, [(header::SET_COOKIE, cookie)], Json(user)).into_response())
 }
 
@@ -87,16 +88,24 @@ pub async fn logout(State(state): State<AppState>, session: Session) -> Result<R
 }
 
 #[derive(Serialize)]
-pub struct Me {
+struct WebUser {
     #[serde(flatten)]
     user: User,
+    /// Whether this server reads pictures, so whether there is a queue to show.
+    has_reader: bool,
+}
+
+#[derive(Serialize)]
+pub struct Me {
+    #[serde(flatten)]
+    user: WebUser,
     used_bytes: u64,
 }
 
 pub async fn me(State(state): State<AppState>, session: Session) -> Result<Json<Me>, ApiError> {
     Ok(Json(Me {
         used_bytes: state.store.usage(session.user.id).await?,
-        user: session.user,
+        user: WebUser { user: session.user, has_reader: state.reader.is_on() },
     }))
 }
 

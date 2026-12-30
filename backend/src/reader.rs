@@ -24,7 +24,11 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, watch};
 
-use crate::{AppState, auth::Device, error::ApiError};
+use crate::{
+    AppState,
+    auth::{Device, Session},
+    error::ApiError,
+};
 
 /// Largest picture.
 pub const MAX_PICTURE: usize = 10 << 20;
@@ -62,6 +66,11 @@ struct Job {
     /// Counts up: first come, first served.
     number: u64,
     user: i64,
+    device: i64,
+    /// Bytes of the picture.
+    size: usize,
+    /// When it was handed in, then when its reading began.
+    since: Instant,
     /// Taken out when the reading starts.
     picture: Option<Bytes>,
     status: Status,
@@ -106,7 +115,7 @@ impl Jobs {
         Some(view)
     }
 
-    fn submit(&mut self, user: i64, id: String, picture: Bytes) -> Result<(), ApiError> {
+    fn submit(&mut self, user: i64, device: i64, id: String, picture: Bytes) -> Result<(), ApiError> {
         let open = self.by_id.values().filter(|j| j.user == user && j.open()).count();
         let memory: usize = self.by_id.values().filter_map(|j| j.picture.as_ref()).map(Bytes::len).sum();
         if open >= MAX_OPEN || memory + self.reading + picture.len() > MAX_MEMORY {
@@ -118,6 +127,9 @@ impl Jobs {
             Job {
                 number: self.last_number,
                 user,
+                device,
+                size: picture.len(),
+                since: Instant::now(),
                 picture: Some(picture),
                 status: Status::Waiting,
                 finished: None,
@@ -136,8 +148,33 @@ impl Jobs {
             .min_by_key(|(_, j)| j.number)?;
         let picture = job.picture.take()?;
         job.status = Status::Reading;
+        job.since = Instant::now();
         self.reading = picture.len();
         Some((id.clone(), picture, job.cancel.clone()))
+    }
+
+    /// Unfinished jobs in the order they are read, of one user or of everyone.
+    fn queue(&self, user: Option<i64>) -> Vec<Queued> {
+        let mut open: Vec<_> = self.by_id.values().filter(|j| j.open()).collect();
+        open.sort_unstable_by_key(|j| j.number);
+        open.into_iter()
+            .enumerate()
+            .filter(|(_, j)| user.is_none_or(|u| u == j.user))
+            .map(|(before, j)| {
+                let waiting = j.status == Status::Waiting;
+                Queued {
+                    number: j.number,
+                    user: j.user,
+                    device: j.device,
+                    username: None,
+                    device_name: None,
+                    size: j.size,
+                    state: if waiting { "waiting" } else { "reading" },
+                    position: waiting.then_some(before),
+                    seconds: j.since.elapsed().as_secs(),
+                }
+            })
+            .collect()
     }
 
     fn finish(&mut self, id: &str, status: Status, now: Instant) {
@@ -204,6 +241,10 @@ impl Reader {
 
     fn jobs(&self) -> MutexGuard<'_, Jobs> {
         self.jobs.lock().unwrap()
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.config.is_some()
     }
 
     fn config(&self) -> Result<&ReaderConfig, ApiError> {
@@ -368,7 +409,7 @@ pub async fn submit(
     let mut id = [0; 16];
     getrandom::fill(&mut id).map_err(ApiError::internal)?;
     let id = hex::encode(id);
-    state.reader.jobs().submit(device.user.id, id.clone(), picture)?;
+    state.reader.jobs().submit(device.user.id, device.id, id.clone(), picture)?;
     state.reader.wake.notify_one();
     Ok((StatusCode::ACCEPTED, Json(Submitted { id })))
 }
@@ -433,6 +474,72 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// An unfinished job as the web page shows it. Without the job's id, which is what an app
+/// fetches the text with, and without anything from the picture.
+#[derive(Serialize)]
+pub struct Queued {
+    number: u64,
+    #[serde(skip)]
+    user: i64,
+    #[serde(skip)]
+    device: i64,
+    /// Only for administrators.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<String>,
+    /// Only for one's own jobs, while the device is signed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    device_name: Option<String>,
+    size: usize,
+    /// `waiting` or `reading`.
+    state: &'static str,
+    /// How many are read before this one, anyone's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<usize>,
+    /// How long it has been in this state.
+    seconds: u64,
+}
+
+/// For the web page: whether pictures are read here, and whether that works now.
+#[derive(Serialize)]
+pub struct WebInfo {
+    /// `None` when reading is off.
+    model: Option<String>,
+    ready: bool,
+}
+
+pub async fn web_info(State(state): State<AppState>, _: Session) -> Json<WebInfo> {
+    Json(match state.reader.config() {
+        Ok(config) => WebInfo { model: Some(config.model.clone()), ready: state.reader.ready(config).await },
+        Err(_) => WebInfo { model: None, ready: false },
+    })
+}
+
+/// For the web page: the user's own unfinished jobs, or everyone's for an administrator.
+pub async fn queue(State(state): State<AppState>, session: Session) -> Result<Json<Vec<Queued>>, ApiError> {
+    state.reader.config()?;
+    let me = session.user;
+    let mut queue = state.reader.jobs().queue((!me.is_admin).then_some(me.id));
+    if queue.is_empty() {
+        return Ok(Json(queue));
+    }
+    let devices: HashMap<i64, String> = sqlx::query_as("SELECT id, name FROM devices WHERE user_id = ?")
+        .bind(me.id)
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .collect();
+    let users: HashMap<i64, String> = if me.is_admin {
+        sqlx::query_as("SELECT id, username FROM users").fetch_all(&state.db).await?.into_iter().collect()
+    } else {
+        HashMap::new()
+    };
+    for job in &mut queue {
+        job.username = users.get(&job.user).cloned();
+        job.device_name = devices.get(&job.device).cloned();
+    }
+    Ok(Json(queue))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,13 +553,13 @@ mod tests {
         let mut jobs = Jobs::default();
         let start = Instant::now();
         for i in 0..=MAX_FINISHED {
-            jobs.submit(1, format!("{i}"), picture(1)).unwrap();
+            jobs.submit(1, 1, format!("{i}"), picture(1)).unwrap();
             let (id, ..) = jobs.next().unwrap();
             jobs.finish(&id, Status::Done("x".into()), start);
         }
         assert!(jobs.view(1, "0").is_none(), "the oldest makes room");
         assert_eq!(jobs.by_id.len(), MAX_FINISHED);
-        jobs.submit(1, "open".into(), picture(1)).unwrap();
+        jobs.submit(1, 1, "open".into(), picture(1)).unwrap();
         jobs.expire(start + KEEP_TEXT - Duration::from_secs(1));
         assert_eq!(jobs.by_id.len(), MAX_FINISHED + 1);
         jobs.expire(start + KEEP_TEXT);
@@ -464,13 +571,13 @@ mod tests {
         let mut jobs = Jobs::default();
         let full = MAX_MEMORY / MAX_PICTURE;
         for i in 0..full {
-            jobs.submit(i as i64, format!("{i}"), picture(MAX_PICTURE)).unwrap();
+            jobs.submit(i as i64, 1, format!("{i}"), picture(MAX_PICTURE)).unwrap();
         }
-        assert!(matches!(jobs.submit(99, "x".into(), picture(MAX_PICTURE)), Err(ApiError::TooManyJobs)));
+        assert!(matches!(jobs.submit(99, 1, "x".into(), picture(MAX_PICTURE)), Err(ApiError::TooManyJobs)));
         // The one being read still counts, until it is done.
         let (id, ..) = jobs.next().unwrap();
-        assert!(jobs.submit(99, "x".into(), picture(MAX_PICTURE)).is_err());
+        assert!(jobs.submit(99, 1, "x".into(), picture(MAX_PICTURE)).is_err());
         jobs.finish(&id, Status::Failed("timeout"), Instant::now());
-        jobs.submit(99, "x".into(), picture(MAX_PICTURE)).unwrap();
+        jobs.submit(99, 1, "x".into(), picture(MAX_PICTURE)).unwrap();
     }
 }

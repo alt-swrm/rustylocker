@@ -128,6 +128,8 @@ pub fn app(state: AppState) -> Router {
         .route("/folders/{name}", delete(accounts::delete_folder))
         .route("/devices", get(devices::list))
         .route("/devices/{id}", delete(devices::revoke))
+        .route("/reader", get(reader::web_info))
+        .route("/reader/jobs", get(reader::queue))
         .route("/admin/users", get(admin::list_users).post(admin::create_user))
         .route(
             "/admin/users/{id}",

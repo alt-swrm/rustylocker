@@ -8,6 +8,30 @@ export interface User {
   is_admin: boolean
   quota_bytes: number | null
   used_bytes?: number
+  /** Whether the server reads pictures. */
+  has_reader: boolean
+}
+
+export interface Reader {
+  /** `null` when reading is off. */
+  model: string | null
+  /** The model can be used now. */
+  ready: boolean
+}
+
+/** A picture that is being read or waits for it. */
+export interface Queued {
+  number: number
+  /** For administrators. */
+  username?: string
+  /** For one's own pictures. */
+  device_name?: string
+  size: number
+  state: 'waiting' | 'reading'
+  /** How many are read before it. */
+  position?: number
+  /** In this state. */
+  seconds: number
 }
 
 export interface Folder {

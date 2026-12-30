@@ -270,6 +270,60 @@ async fn a_job_belongs_to_one_account() {
 }
 
 #[tokio::test]
+async fn the_web_page_shows_the_queue() {
+    let (url, fake) = fake_ollama().await;
+    let s = Server::new(Some(&url)).await;
+    let admin = s.set_up().await;
+    let json_type = ("content-type", "application/json");
+    let body = json!({ "username": "other", "password": "test-password" }).to_string();
+    s.send(&[("cookie", &admin), json_type], "POST", "/admin/users", body.clone().into()).await;
+    let (_, user, other) = s.send(&[json_type], "POST", "/login", body.into()).await;
+    assert_eq!(user["has_reader"], true);
+    let queue = async |cookie: &str| s.send(&[("cookie", cookie)], "GET", "/reader/jobs", Vec::new()).await.1;
+    assert_eq!(queue(&admin).await, json!([]));
+
+    let (a, o) = (s.sign_in("admin").await, s.sign_in("other").await);
+    let done = s.submit(&o, "done").await;
+    s.result(&o, &done).await;
+    let first = s.submit(&a, "slow").await;
+    until(|| fake.begun.lock().unwrap().len() == 2).await;
+    s.submit(&o, "PRIVATE").await;
+    s.submit(&a, "last").await;
+
+    // Everyone's, in order; the names of other people's devices stay with them.
+    let all = queue(&admin).await;
+    assert_eq!(
+        all,
+        json!([
+            { "number": 2, "username": "admin", "device_name": "Test", "size": 7, "state": "reading", "seconds": 0 },
+            { "number": 3, "username": "other", "size": 10, "state": "waiting", "position": 1, "seconds": 0 },
+            { "number": 4, "username": "admin", "device_name": "Test", "size": 7, "state": "waiting", "position": 2, "seconds": 0 },
+        ])
+    );
+    assert!(!all.to_string().contains(&first), "an id would open the text");
+    // Only their own, but with the place among all.
+    assert_eq!(
+        queue(&other).await,
+        json!([{ "number": 3, "device_name": "Test", "size": 10, "state": "waiting", "position": 1, "seconds": 0 }])
+    );
+
+    // Apps and strangers don't get it, and there is none without a reader.
+    assert_eq!(s.send(&[], "GET", "/reader/jobs", Vec::new()).await.0, 401);
+    assert_eq!(s.send(&[("authorization", &a)], "GET", "/reader/jobs", Vec::new()).await.0, 401);
+    let info = async |s: &Server, cookie: &str| s.send(&[("cookie", cookie)], "GET", "/reader", Vec::new()).await.1;
+    assert_eq!(info(&s, &other).await, json!({ "model": "glm-ocr", "ready": true }));
+    assert_eq!(s.send(&[], "GET", "/reader", Vec::new()).await.0, 401);
+    let down = Server::new(Some("http://127.0.0.1:9")).await;
+    let cookie = down.set_up().await;
+    assert_eq!(info(&down, &cookie).await, json!({ "model": "glm-ocr", "ready": false }));
+    let off = Server::new(None).await;
+    let admin = off.set_up().await;
+    assert_eq!(off.send(&[("cookie", &admin)], "GET", "/me", Vec::new()).await.1["has_reader"], false);
+    assert_eq!(info(&off, &admin).await, json!({ "model": null, "ready": false }));
+    assert_eq!(off.send(&[("cookie", &admin)], "GET", "/reader/jobs", Vec::new()).await.0, 404);
+}
+
+#[tokio::test]
 async fn too_many_too_large_and_no_pictures_are_refused() {
     let (url, _fake) = fake_ollama().await;
     let s = Server::new(Some(&url)).await;

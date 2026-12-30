@@ -122,6 +122,10 @@ encrypted as before.
    docker compose exec ollama ollama pull glm-ocr
    ```
 
+The web page then has a section **Reading**: whether the model is available, and the photos that are being
+read or wait. Everyone sees their own; administrators see all of them, with the user who sent each, but never
+a picture or its text. Administrators also see the section while reading is off.
+
 One picture is read at a time; the others wait. The model leaves the memory after 5 idle minutes. Set
 `RL_READER_THREADS` to the number of processor cores: by itself, Ollama leaves out the slow cores of a
 mixed processor.
