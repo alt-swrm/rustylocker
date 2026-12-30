@@ -1,7 +1,7 @@
 """Stands in for Ollama in tool/test_server.sh: "reads" every picture as the same made-up receipt.
 
 A picture followed by the bytes "RL-TEST:<text>" is read as that text instead, and
-"RL-TEST:!slow" takes a minute.
+"RL-TEST:!slow" takes a minute. "RL-TEST:!after 5" is read as the receipt after 5 seconds.
 """
 
 import base64
@@ -35,8 +35,14 @@ class Handler(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         picture = base64.b64decode(request["messages"][0]["images"][0])
         _, marker, text = picture.rpartition(b"RL-TEST:")
-        time.sleep(60 if marker and text == b"!slow" else 1)
-        self.reply({"message": {"role": "assistant", "content": text.decode() if marker else RECEIPT}})
+        text = text.decode() if marker else RECEIPT
+        seconds = 1
+        if text == "!slow":
+            seconds = 60
+        elif text.startswith("!after "):
+            seconds, text = int(text.split()[1]), RECEIPT
+        time.sleep(seconds)
+        self.reply({"message": {"role": "assistant", "content": text}})
 
     def log_message(self, *args):
         pass
